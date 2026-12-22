@@ -95,12 +95,15 @@ foreach ($token in @("'/api/open-logs'","'/api/update-check'","'/api/update-inst
 foreach ($token in @('$elevatedRestoreQueue = New-Object System.Collections.Generic.List[object]','Invoke-ElevatedShortcutIconUpdates -Updates $restoreUpdates','Test-ShortcutAccessDeniedException -Exception $_.Exception')) {
     if (-not $iconBackupText.Contains($token)) { throw "Protected shortcut Undo/Restore elevation is missing: $token" }
 }
-foreach ($token in @('for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++)','Set-NativeShellLinkIcon','Get-NativeShellLinkInfo','New-NativeShellLink','function Test-ShortcutAccessDeniedException','function Invoke-ElevatedShortcutIconUpdates','ACCESS_DENIED:','function Test-ValidIcoFile','BITMAPINFOHEADER','System.Drawing.Image]::FromStream')) {
+foreach ($token in @('for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++)','Set-NativeShellLinkIcon','Get-NativeShellLinkInfo','New-NativeShellLink','function Test-ShortcutAccessDeniedException','function Invoke-ElevatedShortcutIconUpdates','ACCESS_DENIED:','function Test-ValidIcoFile','directoryLength','imageOffset','IHDR','System.Drawing.Image]::FromStream')) {
     if (-not $shortcutToolsText.Contains($token)) { throw "Unicode-safe shortcut/ICO validation is missing: $token" }
 }
 $explorerRefreshText = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\data\src\ExplorerRefresh.ps1') -Raw
 foreach ($token in @('function Update-ExplorerItemIcon','0x00002000','0x0005','StringToHGlobalUni')) {
     if (-not $explorerRefreshText.Contains($token)) { throw "Per-item Explorer icon refresh is missing: $token" }
+}
+if (-not $mainRuntimeText.Contains("'.ico-stage-' + [guid]::NewGuid().ToString('N') + '.ico'")) {
+    throw 'Generated ICO staging must use an ICO extension, not a generic temporary-file extension.'
 }
 if (-not $mainRuntimeText.Contains('Update-ExplorerItemIcon -Path ([string]$s.Path)')) {
     throw 'The apply pipeline must notify Explorer after each item icon is persisted.'
@@ -435,6 +438,58 @@ try {
     if (-not (Test-ValidIcoFile -Path $icoPath) -or -not (Test-ValidIcoFile -Path $icoPath2)) {
         throw 'ICO validator rejected a valid PNG-backed test icon.'
     }
+
+    # Exercise the exact production path: image -> six-size ICO -> immutable
+    # publish. A single 32x32 fixture is not sufficient to catch multi-entry
+    # ICO regressions in ConvertTo-Ico.
+    $productionSourcePath = Join-Path $testRoot 'Production pipeline source.png'
+    $productionBitmap = [System.Drawing.Bitmap]::new(640,360)
+    $productionGraphics = $null
+    try {
+        $productionGraphics = [System.Drawing.Graphics]::FromImage($productionBitmap)
+        $productionGraphics.Clear([System.Drawing.Color]::FromArgb(255,45,95,155))
+        $productionBitmap.Save($productionSourcePath,[System.Drawing.Imaging.ImageFormat]::Png)
+    } finally {
+        if ($null -ne $productionGraphics) { $productionGraphics.Dispose() }
+        $productionBitmap.Dispose()
+    }
+    $productionStagePath = Join-Path $testRoot ('.ico-stage-regression-' + [guid]::NewGuid().ToString('N') + '.ico')
+    $null = ConvertTo-Ico -SourcePath $productionSourcePath -OutputPath $productionStagePath
+    if (-not (Test-Path -LiteralPath $productionStagePath -PathType Leaf)) {
+        throw 'ConvertTo-Ico returned without creating the staged production ICO.'
+    }
+    $productionStageBytes = [System.IO.File]::ReadAllBytes($productionStagePath)
+    $productionEntries = [BitConverter]::ToUInt16($productionStageBytes,4)
+    $productionEntryDiagnostics = @()
+    for ($entryIndex = 0; $entryIndex -lt $productionEntries; $entryIndex++) {
+        $entryOffset = 6 + (16 * $entryIndex)
+        $entryWidth = if ($productionStageBytes[$entryOffset] -eq 0) { 256 } else { [int]$productionStageBytes[$entryOffset] }
+        $entryHeight = if ($productionStageBytes[$entryOffset + 1] -eq 0) { 256 } else { [int]$productionStageBytes[$entryOffset + 1] }
+        $entrySize = [long][BitConverter]::ToUInt32($productionStageBytes,$entryOffset + 8)
+        $entryImageOffset = [long][BitConverter]::ToUInt32($productionStageBytes,$entryOffset + 12)
+        $entryPngWidth = -1
+        $entryPngHeight = -1
+        $entryChunk = ''
+        if ($entryImageOffset -ge 0 -and ($entryImageOffset + 24) -le $productionStageBytes.Length) {
+            $entryBase = [int]$entryImageOffset
+            $entryChunk = [System.Text.Encoding]::ASCII.GetString($productionStageBytes,$entryBase + 12,4)
+            $entryPngWidth = ([int]$productionStageBytes[$entryBase + 16] -shl 24) -bor ([int]$productionStageBytes[$entryBase + 17] -shl 16) -bor ([int]$productionStageBytes[$entryBase + 18] -shl 8) -bor [int]$productionStageBytes[$entryBase + 19]
+            $entryPngHeight = ([int]$productionStageBytes[$entryBase + 20] -shl 24) -bor ([int]$productionStageBytes[$entryBase + 21] -shl 16) -bor ([int]$productionStageBytes[$entryBase + 22] -shl 8) -bor [int]$productionStageBytes[$entryBase + 23]
+        }
+        $productionEntryDiagnostics += ('entry=' + $entryIndex + ' dir=' + $entryWidth + 'x' + $entryHeight + ' size=' + $entrySize + ' offset=' + $entryImageOffset + ' chunk=' + $entryChunk + ' png=' + $entryPngWidth + 'x' + $entryPngHeight)
+    }
+    $productionValidation = Test-ValidIcoFile -Path $productionStagePath
+    if ($productionStageBytes.Length -lt 102 -or $productionEntries -ne 6 -or -not $productionValidation) {
+        throw "The real six-size ConvertTo-Ico output failed validation. Length=$($productionStageBytes.Length); Entries=$productionEntries; Validator=$productionValidation; $($productionEntryDiagnostics -join ' | ')"
+    }
+    $productionIconsDir = Join-Path $testRoot 'production-icons'
+    New-Item -ItemType Directory -Path $productionIconsDir -Force | Out-Null
+    $productionPublishedPath = Publish-ContentAddressedIco -StagingPath $productionStagePath -IconsDir $productionIconsDir -SafeName 'Production Test' -IdentityKey 'Production ICO Regression'
+    if (-not (Test-Path -LiteralPath $productionPublishedPath -PathType Leaf) -or
+        -not (Test-ValidIcoFile -Path $productionPublishedPath)) {
+        throw 'The production multi-size ICO could not be published to the immutable icon folder.'
+    }
+
     $invalidIcoPath = Join-Path $testRoot 'Truncated.ico'
     [System.IO.File]::WriteAllBytes($invalidIcoPath,[byte[]]@(0,0,1,0,1,0,32,32,0,0,1,0,32,0,0,0,0,0,22,0,0,0))
     if (Test-ValidIcoFile -Path $invalidIcoPath) {
@@ -621,15 +676,15 @@ try {
         $foundFiles = ($urlFilesSeen | ForEach-Object { $_.FullName + ' [' + $_.Extension + ']' }) -join '; '
         throw "Internet Shortcut discovery failed. FileExists=$urlFileExists; ParsedUrl='$($urlParsed.Url)'; Scheme='$($urlParsed.Scheme)'; SchemeAccepted=$urlSchemeAccepted; FilesSeen=$($urlFilesSeen.Count) [$foundFiles]; Entries=$($urlEntries.Count); Root='$testRoot'."
     }
-    $script:GisVersion = '6.63'
-    if ((Compare-GisVersions -Left '6.63' -Right '6.62') -le 0 -or
-        (Compare-GisVersions -Left '6.63' -Right '6.63') -ne 0) {
+    $script:GisVersion = '6.64'
+    if ((Compare-GisVersions -Left '6.64' -Right '6.63') -le 0 -or
+        (Compare-GisVersions -Left '6.64' -Right '6.64') -ne 0) {
         throw 'The self-update version comparison returned an incorrect result.'
     }
-    if ((Get-GisCurrentVersion) -ne '6.63') { throw 'The self-updater did not read the current runtime version.' }
+    if ((Get-GisCurrentVersion) -ne '6.64') { throw 'The self-updater did not read the current runtime version.' }
     $versionFixture = Join-Path $testRoot 'Main-version-fixture.ps1'
-    [System.IO.File]::WriteAllText($versionFixture, '$script:GisVersion = ''6.63''', (New-Object System.Text.UTF8Encoding($false)))
-    if ((Get-GisVersionFromMainFile -Path $versionFixture) -ne '6.63') {
+    [System.IO.File]::WriteAllText($versionFixture, '$script:GisVersion = ''6.64''', (New-Object System.Text.UTF8Encoding($false)))
+    if ((Get-GisVersionFromMainFile -Path $versionFixture) -ne '6.64') {
         throw 'The self-updater could not read the packaged Main.ps1 version.'
     }
     [System.IO.File]::WriteAllText($versionFixture, '$script:GisVersion = ''6.58''', (New-Object System.Text.UTF8Encoding($false)))

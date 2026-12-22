@@ -2,7 +2,7 @@
 
 <img src="docs/logo.png" alt="Game Icons Studio" width="120">
 
-# Game Icons Studio v6.63
+# Game Icons Studio v6.64
 
 ### From generic icons to a game shelf.
 
@@ -58,7 +58,18 @@ It runs locally on your PC. The interface opens in your web browser, but it is *
 - 🧰 **Icon-cache repair** — help refresh blank or stale icons displayed by Windows.
 - 🎨 **Multiple themes** — Aurora Glass is the default theme, with other themes available.
 
-## What's new in v6.30–v6.63
+## What's new in v6.30–v6.64
+
+<details open>
+<summary><strong>v6.64 — ICO generation hotfix</strong></summary>
+
+- Restores compatible ICO validation after the v6.63 deep image decoder incorrectly rejected valid production-generated icon files.
+- Keeps structural checks for ICO directory entries, resource offsets and embedded PNG/DIB headers, without decoding every embedded image in the batch hot path.
+- Uses an explicit .ico extension for generated staging files.
+- Adds a Windows regression test that runs the real six-size ConvertTo-Ico pipeline and publishes its output through the same immutable cache path used by the app.
+- Failure reports now record the actual running application version instead of the stale hard-coded v6.58 label.
+
+</details>
 
 <details open>
 <summary><strong>v6.63 — reliable shortcut icons and quieter completion</strong></summary>

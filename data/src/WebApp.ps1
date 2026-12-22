@@ -1,5 +1,5 @@
 # ============================================================
-#  WebApp.ps1 (v6.63) - Game Icons Studio browser UI
+#  WebApp.ps1 (v6.64) - Game Icons Studio browser UI
 #  Single-page app served by WebServer.ps1. Browser-first:
 #  two primary home actions + expandable tools -> guided wizard -> live apply.
 #  Pure presentation; all real work is in the core modules.
@@ -30,7 +30,7 @@ function Get-WebAppHtml {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Game Icons Studio v6.63</title>
+<title>Game Icons Studio v6.64</title>
 <link rel="icon" type="image/png" href="/assets/brand.png">
 <style>
   :root {
@@ -664,7 +664,7 @@ function Get-WebAppHtml {
   <button type="button" class="iconbtn update-check-btn" id="updateHomeBtn" onclick="checkForUpdates()" title="Check GitHub for a newer version" aria-label="Check for updates">
     <svg class="update-check-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 7v5h-5"/><path d="M4 17v-5h5"/><path d="M5.5 7.5A8 8 0 0 1 19 7l1 5"/><path d="M4 12l1 5a8 8 0 0 0 13.5 0"/></svg>
     <span id="updateHomeLabel">Check for updates</span>
-    <span class="update-version-label" id="updateVersionLabel">v6.63</span>
+    <span class="update-version-label" id="updateVersionLabel">v6.64</span>
     <span class="update-available-badge hidden" id="updateAvailableBadge" aria-live="polite">NEW</span>
   </button>
   <button class="iconbtn" id="homeBtn" onclick="goHome()" title="Home">&#8962; Home</button>
@@ -4080,7 +4080,7 @@ function openFailureLog(){
   }).catch(function(e){ alert(e.message || 'Could not open the diagnostic log.'); });
 }
 
-var gisUpdateState = { latest:null, currentVersion:'6.63' };
+var gisUpdateState = { latest:null, currentVersion:'6.64' };
 var gisUpdateCheckInProgress = false;
 function setUpdateAvailableIndicator(isAvailable){
   var badge = $('updateAvailableBadge');
@@ -4112,7 +4112,7 @@ function checkForUpdates(){
   api('/api/update-check',{}).then(function(r){
     if (!r || !r.ok) { setUpdateStatus((r && r.error) || 'GitHub update check failed.',true); return; }
     gisUpdateState.latest = r;
-    gisUpdateState.currentVersion = r.currentVersion || '6.63';
+    gisUpdateState.currentVersion = r.currentVersion || '6.64';
     if ($('updateVersionLabel')) $('updateVersionLabel').textContent = 'v' + gisUpdateState.currentVersion;
     if (r.updateAvailable){
       setUpdateAvailableIndicator(true);

@@ -1,0 +1,12 @@
+Game Icons Studio v6.64 — Upgrade Instructions
+
+Normal in-app update from v6.63
+1. Open Game Icons Studio normally.
+2. Select Check for updates in the top application bar.
+3. Confirm that v6.64 is available and review the release notes.
+4. Select Update & restart.
+5. Wait for the app to restart, then confirm that the version label shows v6.64.
+
+This hotfix restores the production ICO generation/publish path. Your saved SteamGridDB API key, artwork cache, icons, libraries, settings, restore points, history and backups are preserved.
+
+Do not manually delete or rename any files in the data/Icons or data/Backups folders. The update process uses the existing SHA-256 verified installer and preserves these folders.

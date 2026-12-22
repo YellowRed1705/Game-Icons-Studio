@@ -1,5 +1,5 @@
 # ============================================================
-#  Main.ps1 - Game Icons Studio (v6.63)
+#  Main.ps1 - Game Icons Studio (v6.64)
 #  Menu: Full Auto | Smart Auto | Manual | Selected Files Only
 #        Revision | Manual Search | Rebuild | Cache
 # ============================================================
@@ -17,7 +17,7 @@ $ScriptDir = $PSScriptRoot
 if ([string]::IsNullOrWhiteSpace($ScriptDir)) { $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path }
 $Root = Split-Path -Parent $ScriptDir
 if ([string]::IsNullOrWhiteSpace($Root)) { $Root = $ScriptDir }
-$script:GisVersion = '6.63'
+$script:GisVersion = '6.64'
 
 # ---- Load modules (from the src folder) ----
 . (Join-Path $ScriptDir 'Logger.ps1')
@@ -52,7 +52,7 @@ if ((Test-Path -LiteralPath $legacyNestedLauncher -PathType Leaf) -and
     try {
         $migrationResult = Merge-GisLegacyUserData -LegacyDataRoot $legacyNestedDataRoot -DestinationDataRoot $Root
         $migrationRecord = [ordered]@{
-            AppVersion = '6.63'
+            AppVersion = '6.64'
             MigratedAt = (Get-Date).ToString('o')
             Source = [string]$migrationResult.Source
             Destination = [string]$migrationResult.Destination
@@ -74,7 +74,7 @@ if ((Test-Path -LiteralPath $legacyNestedLauncher -PathType Leaf) -and
 function Show-Banner {
     Write-Host ''
     Write-Host '  ============================================================' -ForegroundColor DarkCyan
-    Write-Host '   GAME ICONS STUDIO  v6.63' -ForegroundColor Cyan
+    Write-Host '   GAME ICONS STUDIO  v6.64' -ForegroundColor Cyan
     Write-Host '   Game and app icons, with safe restore history.' -ForegroundColor Gray
     Write-Host '   Find game covers and app icons. Modernize your shortcuts.' -ForegroundColor DarkGray
     Write-Host '  ============================================================' -ForegroundColor DarkCyan
@@ -691,7 +691,7 @@ function Invoke-ApplyPipeline {
         Show-InlineProgress -Current $buildDone -Total $buildKeys.Count -Label 'Building' -Item $name
         Send-ApplyProgress -Callback $ProgressCallback -Phase 'build' -Current $buildDone -Total $buildKeys.Count -Label 'Building Windows icons' -Item $name -Status 'running'
 
-        $stagingIcoPath = Join-Path $Ctx.CacheDir ('.ico-stage-' + [guid]::NewGuid().ToString('N') + '.tmp')
+        $stagingIcoPath = Join-Path $Ctx.CacheDir ('.ico-stage-' + [guid]::NewGuid().ToString('N') + '.ico')
         try {
             $contain = ($r.Kind -eq 'logo')
             if ($r.Placeholder) {

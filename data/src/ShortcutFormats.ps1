@@ -244,7 +244,16 @@ function Save-GisFailureDiagnostics {
     if ($Failures.Count -eq 0) { return '' }
     $folder=Join-Path $Root 'Logs'; New-Item -ItemType Directory -Path $folder -Force | Out-Null
     $path=Join-Path $folder ('Failed-Operations-'+(Get-Date -Format 'yyyyMMdd-HHmmss')+'.json')
-    $data=[ordered]@{App='Game Icons Studio';Version='6.58';CreatedAt=(Get-Date).ToString('o');Failures=@($Failures)}
+    $reportVersion = ''
+    try {
+        if (-not [string]::IsNullOrWhiteSpace([string]$script:GisVersion)) {
+            $reportVersion = [string]$script:GisVersion
+        } elseif (Get-Command Get-GisCurrentVersion -ErrorAction SilentlyContinue) {
+            $reportVersion = [string](Get-GisCurrentVersion)
+        }
+    } catch { }
+    if ([string]::IsNullOrWhiteSpace($reportVersion)) { $reportVersion = 'unknown' }
+    $data=[ordered]@{App='Game Icons Studio';Version=$reportVersion;CreatedAt=(Get-Date).ToString('o');Failures=@($Failures)}
     [System.IO.File]::WriteAllText($path,(ConvertTo-Json -InputObject $data -Depth 9),(New-Object System.Text.UTF8Encoding($true)))
     Write-Log "Failure diagnostics saved: $path" 'ERROR' $true
     return $path
