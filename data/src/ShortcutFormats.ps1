@@ -113,7 +113,19 @@ function Set-InternetShortcutIconFile {
         if ($wasReadOnly -and (Test-Path -LiteralPath $fullPath -PathType Leaf)) { try { [System.IO.File]::SetAttributes($fullPath,$attributes) } catch { } }
     }
     $verify = Get-InternetShortcutInfo -Path $fullPath
-    if ($verify.IconFile -ine $fullIco -or $verify.IconIndex -ne 0) { throw "Windows did not persist IconFile/IconIndex in '$fullPath'." }
+    if ($verify.Url -cne $originalUrl) {
+        throw "The Internet Shortcut launcher URI changed while updating its icon: '$fullPath'."
+    }
+    if ($verify.IconFile -ine $fullIco -or $verify.IconIndex -ne 0) {
+        throw "Windows did not persist the requested IconFile/IconIndex in '$fullPath'."
+    }
+    if (-not (Test-ValidIcoFile -Path $verify.IconFile)) {
+        throw "The Internet Shortcut now points to a missing or invalid ICO: $($verify.IconFile)"
+    }
+    $persistedIcoHash = (Get-FileHash -LiteralPath $verify.IconFile -Algorithm SHA256 -ErrorAction Stop).Hash
+    if ($persistedIcoHash -ine $expectedIcoHash) {
+        throw "The Internet Shortcut icon file changed during the update: '$($verify.IconFile)'."
+    }
     return $true
 }
 
