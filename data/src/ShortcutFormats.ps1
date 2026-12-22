@@ -131,7 +131,15 @@ function Set-InternetShortcutIconFile {
     $tempPath = Join-Path (Split-Path -Parent $fullPath) ('.gis-' + [guid]::NewGuid().ToString('N') + '.tmp')
     try {
         if ($wasReadOnly) { [System.IO.File]::SetAttributes($fullPath,($attributes -band (-bnot [System.IO.FileAttributes]::ReadOnly))) }
-        $content = $encoding.GetBytes($newBody)
+        try {
+            $content = $encoding.GetBytes($newBody)
+        } catch [System.Text.EncoderFallbackException] {
+            # If the active ANSI code page cannot represent every character in
+            # the icon path, use a BOM-marked UTF-16LE INI file instead.
+            $encoding = [System.Text.Encoding]::Unicode
+            $bom = [byte[]](0xFF,0xFE)
+            $content = $encoding.GetBytes($newBody)
+        }
         if ($bom.Length -gt 0) {
             $complete = New-Object byte[] ($bom.Length + $content.Length)
             [Array]::Copy($bom,0,$complete,0,$bom.Length)
