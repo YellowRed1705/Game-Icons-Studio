@@ -64,6 +64,10 @@ function Set-InternetShortcutIconFile {
     if (-not (Test-ValidIcoFile -Path $IcoPath)) { throw "Icon file is missing or invalid: $IcoPath" }
     $fullPath = [System.IO.Path]::GetFullPath($Path)
     $fullIco = [System.IO.Path]::GetFullPath($IcoPath)
+    $originalInfo = Get-InternetShortcutInfo -Path $fullPath
+    $originalUrl = [string]$originalInfo.Url
+    if ([string]::IsNullOrWhiteSpace($originalUrl)) { throw "Internet Shortcut has no launcher URI: $fullPath" }
+    $expectedIcoHash = (Get-FileHash -LiteralPath $fullIco -Algorithm SHA256 -ErrorAction Stop).Hash
     $bytes = [System.IO.File]::ReadAllBytes($fullPath)
     $encoding = [System.Text.Encoding]::Default
     $bom = [byte[]]@()
