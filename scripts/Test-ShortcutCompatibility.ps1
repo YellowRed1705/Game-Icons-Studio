@@ -435,6 +435,39 @@ try {
     if (-not (Test-ValidIcoFile -Path $icoPath) -or -not (Test-ValidIcoFile -Path $icoPath2)) {
         throw 'ICO validator rejected a valid PNG-backed test icon.'
     }
+
+    # Exercise the exact production path: image -> six-size ICO -> immutable
+    # publish. A single 32x32 fixture is not sufficient to catch multi-entry
+    # ICO regressions in ConvertTo-Ico.
+    $productionSourcePath = Join-Path $testRoot 'Production pipeline source.png'
+    $productionBitmap = [System.Drawing.Bitmap]::new(640,360)
+    $productionGraphics = $null
+    try {
+        $productionGraphics = [System.Drawing.Graphics]::FromImage($productionBitmap)
+        $productionGraphics.Clear([System.Drawing.Color]::FromArgb(255,45,95,155))
+        $productionBitmap.Save($productionSourcePath,[System.Drawing.Imaging.ImageFormat]::Png)
+    } finally {
+        if ($null -ne $productionGraphics) { $productionGraphics.Dispose() }
+        $productionBitmap.Dispose()
+    }
+    $productionStagePath = Join-Path $testRoot ('.ico-stage-regression-' + [guid]::NewGuid().ToString('N') + '.ico')
+    $null = ConvertTo-Ico -SourcePath $productionSourcePath -OutputPath $productionStagePath
+    if (-not (Test-Path -LiteralPath $productionStagePath -PathType Leaf)) {
+        throw 'ConvertTo-Ico returned without creating the staged production ICO.'
+    }
+    $productionStageBytes = [System.IO.File]::ReadAllBytes($productionStagePath)
+    if ($productionStageBytes.Length -lt 102 -or [BitConverter]::ToUInt16($productionStageBytes,4) -ne 6 -or
+        -not (Test-ValidIcoFile -Path $productionStagePath)) {
+        throw "The real six-size ConvertTo-Ico output failed validation. Length=$($productionStageBytes.Length); Entries=$([BitConverter]::ToUInt16($productionStageBytes,4))."
+    }
+    $productionIconsDir = Join-Path $testRoot 'production-icons'
+    New-Item -ItemType Directory -Path $productionIconsDir -Force | Out-Null
+    $productionPublishedPath = Publish-ContentAddressedIco -StagingPath $productionStagePath -IconsDir $productionIconsDir -SafeName 'Production Test' -IdentityKey 'Production ICO Regression'
+    if (-not (Test-Path -LiteralPath $productionPublishedPath -PathType Leaf) -or
+        -not (Test-ValidIcoFile -Path $productionPublishedPath)) {
+        throw 'The production multi-size ICO could not be published to the immutable icon folder.'
+    }
+
     $invalidIcoPath = Join-Path $testRoot 'Truncated.ico'
     [System.IO.File]::WriteAllBytes($invalidIcoPath,[byte[]]@(0,0,1,0,1,0,32,32,0,0,1,0,32,0,0,0,0,0,22,0,0,0))
     if (Test-ValidIcoFile -Path $invalidIcoPath) {
