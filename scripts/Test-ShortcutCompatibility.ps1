@@ -394,7 +394,9 @@ try {
     $urlFolder = Join-Path $testRoot 'OneDrive\Masaüstü\games'
     New-Item -ItemType Directory -Path $urlFolder -Force | Out-Null
     $urlPath = Join-Path $urlFolder 'Just Cause 3.url'
-    $icoPath = Join-Path $testRoot 'Test Game.ico'
+    # Keep Unicode in the ICO path as well as the shortcut path. This catches
+    # PowerShell 7's UTF-8 default being mistaken for Windows' ANSI .url format.
+    $icoPath = Join-Path $urlFolder 'Just Cause 3 ü.ico'
     [System.IO.File]::WriteAllText($emulatorPath,'test executable placeholder')
     [System.IO.File]::WriteAllText($urlPath,("[InternetShortcut]" + [Environment]::NewLine + "URL=steam://rungameid/225540"))
 
@@ -428,7 +430,7 @@ try {
         }
     }
     New-TestIcoFile -Path $icoPath -Color ([System.Drawing.Color]::FromArgb(255,35,105,185))
-    $icoPath2 = Join-Path $testRoot 'Test Game Second.ico'
+    $icoPath2 = Join-Path $urlFolder 'Just Cause 3 Second ü.ico'
     New-TestIcoFile -Path $icoPath2 -Color ([System.Drawing.Color]::FromArgb(255,185,75,45))
     if (-not (Test-ValidIcoFile -Path $icoPath) -or -not (Test-ValidIcoFile -Path $icoPath2)) {
         throw 'ICO validator rejected a valid PNG-backed test icon.'
@@ -679,6 +681,25 @@ try {
     if ($urlInfoAfter.Url -ne 'steam://rungameid/225540' -or $urlInfoAfter.IconFile -ine $icoPath -or
         $urlInfoAfter.IconIndex -ne 0 -or -not (Test-ValidIcoFile -Path $urlInfoAfter.IconFile)) {
         throw 'Just Cause 3 .url icon update changed its Steam URI or failed to persist a valid ICO reference.'
+    }
+    if (-not ('GIS.InternetShortcutProfile' -as [type])) {
+        Add-Type -Namespace GIS -Name InternetShortcutProfile -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode, SetLastError=true)]
+public static extern uint GetPrivateProfileString(
+    string lpAppName,
+    string lpKeyName,
+    string lpDefault,
+    System.Text.StringBuilder lpReturnedString,
+    uint nSize,
+    string lpFileName);
+'@
+    }
+    $nativeIconPath = [System.Text.StringBuilder]::new(32768)
+    $nativeReadLength = [GIS.InternetShortcutProfile]::GetPrivateProfileString(
+        'InternetShortcut','IconFile','',$nativeIconPath,[uint32]$nativeIconPath.Capacity,$urlPath
+    )
+    if ($nativeReadLength -le 0 -or $nativeIconPath.ToString() -ine $icoPath) {
+        throw "Windows' native INI reader could not resolve the Unicode .url icon path: '$($nativeIconPath.ToString())'."
     }
     if (-not (Update-ExplorerItemIcon -Path $urlPath)) {
         throw 'The Shell did not accept an item-specific icon refresh for the Just Cause 3 .url fixture.'
