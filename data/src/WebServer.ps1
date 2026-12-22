@@ -415,12 +415,9 @@ function Invoke-WebRoute {
     }
 
     if ($path -eq '/api/finish' -and $method -eq 'POST') {
-        # Open the processed folder in Explorer (Large Icons view) so the
-        # user sees the new shelf immediately. The app stays running;
-        # the browser returns to Home.
-        $folder = [string]$Session.Ctx.Folder
+        # Completing an icon run must not open an Explorer window. The user
+        # remains in control of when and where to open the processed folder.
         Send-HttpResponse -Context $Context -Body (ConvertTo-JsonSafe @{ ok = $true })
-        try { Open-FolderLargeIcons -Folder $folder } catch { }
         return
     }
 
