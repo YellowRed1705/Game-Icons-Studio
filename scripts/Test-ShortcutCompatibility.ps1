@@ -621,15 +621,15 @@ try {
         $foundFiles = ($urlFilesSeen | ForEach-Object { $_.FullName + ' [' + $_.Extension + ']' }) -join '; '
         throw "Internet Shortcut discovery failed. FileExists=$urlFileExists; ParsedUrl='$($urlParsed.Url)'; Scheme='$($urlParsed.Scheme)'; SchemeAccepted=$urlSchemeAccepted; FilesSeen=$($urlFilesSeen.Count) [$foundFiles]; Entries=$($urlEntries.Count); Root='$testRoot'."
     }
-    $script:GisVersion = '6.62'
-    if ((Compare-GisVersions -Left '6.62' -Right '6.61') -le 0 -or
-        (Compare-GisVersions -Left '6.62' -Right '6.62') -ne 0) {
+    $script:GisVersion = '6.63'
+    if ((Compare-GisVersions -Left '6.63' -Right '6.62') -le 0 -or
+        (Compare-GisVersions -Left '6.63' -Right '6.63') -ne 0) {
         throw 'The self-update version comparison returned an incorrect result.'
     }
-    if ((Get-GisCurrentVersion) -ne '6.62') { throw 'The self-updater did not read the current runtime version.' }
+    if ((Get-GisCurrentVersion) -ne '6.63') { throw 'The self-updater did not read the current runtime version.' }
     $versionFixture = Join-Path $testRoot 'Main-version-fixture.ps1'
-    [System.IO.File]::WriteAllText($versionFixture, '$script:GisVersion = ''6.62''', (New-Object System.Text.UTF8Encoding($false)))
-    if ((Get-GisVersionFromMainFile -Path $versionFixture) -ne '6.62') {
+    [System.IO.File]::WriteAllText($versionFixture, '$script:GisVersion = ''6.63''', (New-Object System.Text.UTF8Encoding($false)))
+    if ((Get-GisVersionFromMainFile -Path $versionFixture) -ne '6.63') {
         throw 'The self-updater could not read the packaged Main.ps1 version.'
     }
     [System.IO.File]::WriteAllText($versionFixture, '$script:GisVersion = ''6.58''', (New-Object System.Text.UTF8Encoding($false)))

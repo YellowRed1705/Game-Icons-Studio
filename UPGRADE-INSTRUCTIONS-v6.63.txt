@@ -1,0 +1,13 @@
+Game Icons Studio v6.63 — Upgrade Instructions
+
+Normal in-app update from v6.62
+1. Open Game Icons Studio normally.
+2. Select Check for updates in the top application bar.
+3. Confirm that v6.63 is available and review the release notes.
+4. Select Update & restart.
+5. The app closes, installs the verified update and restarts.
+6. Confirm that the application shows v6.63 after restart.
+
+Your saved SteamGridDB API key, icons, libraries, settings, restore points, history and backups are preserved. The update uses the existing SHA-256 verified installation process; no manual ZIP extraction or runtime-file replacement is required.
+
+If the app reports that it is already up to date, the latest stable release is already installed.
