@@ -513,6 +513,8 @@ try {
     foreach ($directory in @($outerIcons,$legacyIcons,$outerCache,$legacyCache,$outerBackups,$legacyBackups)) {
         New-Item -ItemType Directory -Path $directory -Force | Out-Null
     }
+    # Reuse the real generated fixture outside New-TestIcoFile's local scope.
+    [byte[]]$icoBytes = [System.IO.File]::ReadAllBytes($icoPath)
     [System.IO.File]::WriteAllBytes((Join-Path $outerIcons 'existing.ico'),$icoBytes)
     [System.IO.File]::WriteAllBytes((Join-Path $legacyIcons 'legacy.ico'),$icoBytes)
     [System.IO.File]::WriteAllText((Join-Path $outerCache 'existing-cover.txt'),'keep existing cache')
