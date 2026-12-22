@@ -459,9 +459,28 @@ try {
         throw 'ConvertTo-Ico returned without creating the staged production ICO.'
     }
     $productionStageBytes = [System.IO.File]::ReadAllBytes($productionStagePath)
-    if ($productionStageBytes.Length -lt 102 -or [BitConverter]::ToUInt16($productionStageBytes,4) -ne 6 -or
-        -not (Test-ValidIcoFile -Path $productionStagePath)) {
-        throw "The real six-size ConvertTo-Ico output failed validation. Length=$($productionStageBytes.Length); Entries=$([BitConverter]::ToUInt16($productionStageBytes,4))."
+    $productionEntries = [BitConverter]::ToUInt16($productionStageBytes,4)
+    $productionEntryDiagnostics = @()
+    for ($entryIndex = 0; $entryIndex -lt $productionEntries; $entryIndex++) {
+        $entryOffset = 6 + (16 * $entryIndex)
+        $entryWidth = if ($productionStageBytes[$entryOffset] -eq 0) { 256 } else { [int]$productionStageBytes[$entryOffset] }
+        $entryHeight = if ($productionStageBytes[$entryOffset + 1] -eq 0) { 256 } else { [int]$productionStageBytes[$entryOffset + 1] }
+        $entrySize = [long][BitConverter]::ToUInt32($productionStageBytes,$entryOffset + 8)
+        $entryImageOffset = [long][BitConverter]::ToUInt32($productionStageBytes,$entryOffset + 12)
+        $entryPngWidth = -1
+        $entryPngHeight = -1
+        $entryChunk = ''
+        if ($entryImageOffset -ge 0 -and ($entryImageOffset + 24) -le $productionStageBytes.Length) {
+            $entryBase = [int]$entryImageOffset
+            $entryChunk = [System.Text.Encoding]::ASCII.GetString($productionStageBytes,$entryBase + 12,4)
+            $entryPngWidth = [int](($productionStageBytes[$entryBase + 16] -shl 24) -bor ($productionStageBytes[$entryBase + 17] -shl 16) -bor ($productionStageBytes[$entryBase + 18] -shl 8) -bor $productionStageBytes[$entryBase + 19])
+            $entryPngHeight = [int](($productionStageBytes[$entryBase + 20] -shl 24) -bor ($productionStageBytes[$entryBase + 21] -shl 16) -bor ($productionStageBytes[$entryBase + 22] -shl 8) -bor $productionStageBytes[$entryBase + 23])
+        }
+        $productionEntryDiagnostics += ('entry=' + $entryIndex + ' dir=' + $entryWidth + 'x' + $entryHeight + ' size=' + $entrySize + ' offset=' + $entryImageOffset + ' chunk=' + $entryChunk + ' png=' + $entryPngWidth + 'x' + $entryPngHeight)
+    }
+    $productionValidation = Test-ValidIcoFile -Path $productionStagePath
+    if ($productionStageBytes.Length -lt 102 -or $productionEntries -ne 6 -or -not $productionValidation) {
+        throw "The real six-size ConvertTo-Ico output failed validation. Length=$($productionStageBytes.Length); Entries=$productionEntries; Validator=$productionValidation; $($productionEntryDiagnostics -join ' | ')"
     }
     $productionIconsDir = Join-Path $testRoot 'production-icons'
     New-Item -ItemType Directory -Path $productionIconsDir -Force | Out-Null
