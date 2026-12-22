@@ -95,7 +95,7 @@ foreach ($token in @("'/api/open-logs'","'/api/update-check'","'/api/update-inst
 foreach ($token in @('$elevatedRestoreQueue = New-Object System.Collections.Generic.List[object]','Invoke-ElevatedShortcutIconUpdates -Updates $restoreUpdates','Test-ShortcutAccessDeniedException -Exception $_.Exception')) {
     if (-not $iconBackupText.Contains($token)) { throw "Protected shortcut Undo/Restore elevation is missing: $token" }
 }
-foreach ($token in @('for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++)','Set-NativeShellLinkIcon','Get-NativeShellLinkInfo','New-NativeShellLink','function Test-ShortcutAccessDeniedException','function Invoke-ElevatedShortcutIconUpdates','ACCESS_DENIED:','function Test-ValidIcoFile','directoryLength','imageOffset','IHDR')) {
+foreach ($token in @('for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++)','Set-NativeShellLinkIcon','Get-NativeShellLinkInfo','New-NativeShellLink','function Test-ShortcutAccessDeniedException','function Invoke-ElevatedShortcutIconUpdates','ACCESS_DENIED:','function Test-ValidIcoFile','directoryLength','imageOffset','IHDR','System.Drawing.Image]::FromStream')) {
     if (-not $shortcutToolsText.Contains($token)) { throw "Unicode-safe shortcut/ICO validation is missing: $token" }
 }
 $explorerRefreshText = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\data\src\ExplorerRefresh.ps1') -Raw
@@ -473,8 +473,8 @@ try {
         if ($entryImageOffset -ge 0 -and ($entryImageOffset + 24) -le $productionStageBytes.Length) {
             $entryBase = [int]$entryImageOffset
             $entryChunk = [System.Text.Encoding]::ASCII.GetString($productionStageBytes,$entryBase + 12,4)
-            $entryPngWidth = [int](($productionStageBytes[$entryBase + 16] -shl 24) -bor ($productionStageBytes[$entryBase + 17] -shl 16) -bor ($productionStageBytes[$entryBase + 18] -shl 8) -bor $productionStageBytes[$entryBase + 19])
-            $entryPngHeight = [int](($productionStageBytes[$entryBase + 20] -shl 24) -bor ($productionStageBytes[$entryBase + 21] -shl 16) -bor ($productionStageBytes[$entryBase + 22] -shl 8) -bor $productionStageBytes[$entryBase + 23])
+            $entryPngWidth = ([int]$productionStageBytes[$entryBase + 16] -shl 24) -bor ([int]$productionStageBytes[$entryBase + 17] -shl 16) -bor ([int]$productionStageBytes[$entryBase + 18] -shl 8) -bor [int]$productionStageBytes[$entryBase + 19]
+            $entryPngHeight = ([int]$productionStageBytes[$entryBase + 20] -shl 24) -bor ([int]$productionStageBytes[$entryBase + 21] -shl 16) -bor ([int]$productionStageBytes[$entryBase + 22] -shl 8) -bor [int]$productionStageBytes[$entryBase + 23]
         }
         $productionEntryDiagnostics += ('entry=' + $entryIndex + ' dir=' + $entryWidth + 'x' + $entryHeight + ' size=' + $entrySize + ' offset=' + $entryImageOffset + ' chunk=' + $entryChunk + ' png=' + $entryPngWidth + 'x' + $entryPngHeight)
     }
