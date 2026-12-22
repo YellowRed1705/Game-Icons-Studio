@@ -691,7 +691,7 @@ function Invoke-ApplyPipeline {
         Show-InlineProgress -Current $buildDone -Total $buildKeys.Count -Label 'Building' -Item $name
         Send-ApplyProgress -Callback $ProgressCallback -Phase 'build' -Current $buildDone -Total $buildKeys.Count -Label 'Building Windows icons' -Item $name -Status 'running'
 
-        $stagingIcoPath = Join-Path $Ctx.CacheDir ('.ico-stage-' + [guid]::NewGuid().ToString('N') + '.tmp')
+        $stagingIcoPath = Join-Path $Ctx.CacheDir ('.ico-stage-' + [guid]::NewGuid().ToString('N') + '.ico')
         try {
             $contain = ($r.Kind -eq 'logo')
             if ($r.Placeholder) {
