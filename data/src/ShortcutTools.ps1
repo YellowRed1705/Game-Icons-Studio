@@ -84,11 +84,9 @@ function Get-Shortcuts {
 
 function Test-ValidIcoFile {
     <#
-        Validate the ICO directory and resource boundaries without decoding
-        embedded images. GDI+ decoding inside this hot path rejected valid
-        PNG-backed entries on some production artwork, causing batch-wide
-        generation failures. The converter regression test exercises actual
-        six-size output; this function remains safe for the PS 5.1 worker too.
+        Validate the complete ICO directory, resource bounds and embedded
+        PNG/DIB images. PNG dimensions are promoted to Int32 BEFORE bit shifts;
+        otherwise 256px dimensions overflow byte arithmetic to zero.
     #>
     param([Parameter(Mandatory)][string]$Path)
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
@@ -123,9 +121,28 @@ function Test-ValidIcoFile {
 
             if ($isPng) {
                 if ([System.Text.Encoding]::ASCII.GetString($bytes,$offset + 12,4) -ne 'IHDR') { return $false }
-                $pngWidth = [int](($bytes[$offset + 16] -shl 24) -bor ($bytes[$offset + 17] -shl 16) -bor ($bytes[$offset + 18] -shl 8) -bor $bytes[$offset + 19])
-                $pngHeight = [int](($bytes[$offset + 20] -shl 24) -bor ($bytes[$offset + 21] -shl 16) -bor ($bytes[$offset + 22] -shl 8) -bor $bytes[$offset + 23])
+                $pngWidth = ([int]$bytes[$offset + 16] -shl 24) -bor
+                    ([int]$bytes[$offset + 17] -shl 16) -bor
+                    ([int]$bytes[$offset + 18] -shl 8) -bor
+                    [int]$bytes[$offset + 19]
+                $pngHeight = ([int]$bytes[$offset + 20] -shl 24) -bor
+                    ([int]$bytes[$offset + 21] -shl 16) -bor
+                    ([int]$bytes[$offset + 22] -shl 8) -bor
+                    [int]$bytes[$offset + 23]
                 if ($pngWidth -ne $width -or $pngHeight -ne $height) { return $false }
+
+                Add-Type -AssemblyName System.Drawing -ErrorAction SilentlyContinue | Out-Null
+                $payload = New-Object byte[] ([int]$imageSize)
+                [Array]::Copy($bytes,$offset,$payload,0,[int]$imageSize)
+                $imageStream = [System.IO.MemoryStream]::new($payload)
+                $decodedImage = $null
+                try {
+                    $decodedImage = [System.Drawing.Image]::FromStream($imageStream,$true,$true)
+                    if ($decodedImage.Width -ne $width -or $decodedImage.Height -ne $height) { return $false }
+                } finally {
+                    if ($null -ne $decodedImage) { $decodedImage.Dispose() }
+                    $imageStream.Dispose()
+                }
             } else {
                 if ($imageSize -lt 40) { return $false }
                 $headerSize = [long][BitConverter]::ToUInt32($bytes,$offset)
