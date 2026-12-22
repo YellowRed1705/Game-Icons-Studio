@@ -128,9 +128,12 @@ function Test-ValidIcoFile {
                 if ($pngWidth -ne $width -or $pngHeight -ne $height) { return $false }
 
                 # Decode the PNG payload as well as checking its container header.
+                # The elevated PowerShell 5.1 worker does not load IconTools.ps1.
+                # Load GDI+ here so ICO validation behaves identically in both paths.
+                Add-Type -AssemblyName System.Drawing -ErrorAction SilentlyContinue | Out-Null
                 $payload = New-Object byte[] ([int]$imageSize)
                 [Array]::Copy($bytes,[int]$imageOffset,$payload,0,[int]$imageSize)
-                $imageStream = New-Object System.IO.MemoryStream(,$payload)
+                $imageStream = [System.IO.MemoryStream]::new($payload)
                 $decodedImage = $null
                 try {
                     $decodedImage = [System.Drawing.Image]::FromStream($imageStream,$true,$true)
