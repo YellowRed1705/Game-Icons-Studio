@@ -100,16 +100,10 @@ function Set-InternetShortcutIconFile {
     if ([string]::IsNullOrWhiteSpace($originalUrl)) { throw "Internet Shortcut has no launcher URI: $fullPath" }
     $expectedIcoHash = (Get-FileHash -LiteralPath $fullIco -Algorithm SHA256 -ErrorAction Stop).Hash
     $bytes = [System.IO.File]::ReadAllBytes($fullPath)
-    $encoding = [System.Text.Encoding]::Default
-    $bom = [byte[]]@()
-    $offset = 0
-    if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) {
-        $encoding = New-Object System.Text.UTF8Encoding($false); $bom = [byte[]](0xEF,0xBB,0xBF); $offset = 3
-    } elseif ($bytes.Length -ge 2 -and $bytes[0] -eq 0xFF -and $bytes[1] -eq 0xFE) {
-        $encoding = [System.Text.Encoding]::Unicode; $bom = [byte[]](0xFF,0xFE); $offset = 2
-    } elseif ($bytes.Length -ge 2 -and $bytes[0] -eq 0xFE -and $bytes[1] -eq 0xFF) {
-        $encoding = [System.Text.Encoding]::BigEndianUnicode; $bom = [byte[]](0xFE,0xFF); $offset = 2
-    }
+    $encodingInfo = Get-GisInternetShortcutEncodingInfo -Bytes $bytes
+    $encoding = $encodingInfo.Encoding
+    $bom = [byte[]]$encodingInfo.Bom
+    $offset = [int]$encodingInfo.Offset
     $body = $encoding.GetString($bytes,$offset,$bytes.Length-$offset)
     $crlf = ([string][char]13) + [char]10; $lf = [string][char]10; $cr = [string][char]13
     if ($body.Contains($crlf)) { $newline = $crlf } elseif ($body.Contains($lf)) { $newline = $lf } elseif ($body.Contains($cr)) { $newline = $cr } else { $newline = $crlf }
