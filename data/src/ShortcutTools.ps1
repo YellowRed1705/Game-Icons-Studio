@@ -84,25 +84,66 @@ function Get-Shortcuts {
 
 function Test-ValidIcoFile {
     <#
-        Keep the lightweight ICO container check used by the established
-        conversion pipeline. The previous deep decoder rejected some valid
-        multi-size PNG-backed ICOs produced by ConvertTo-Ico, causing every
-        generated icon in a batch to fail before publishing.
-        Image decoding belongs in the converter regression tests, not in this
-        hot path or the elevated shortcut worker.
+        Validate the ICO directory and resource boundaries without decoding
+        embedded images. GDI+ decoding inside this hot path rejected valid
+        PNG-backed entries on some production artwork, causing batch-wide
+        generation failures. The converter regression test exercises actual
+        six-size output; this function remains safe for the PS 5.1 worker too.
     #>
     param([Parameter(Mandatory)][string]$Path)
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+
     try {
-        $stream = [System.IO.File]::OpenRead($Path)
-        try {
-            if ($stream.Length -lt 22) { return $false }
-            $header = New-Object byte[] 6
-            if ($stream.Read($header,0,6) -ne 6) { return $false }
-            $count = [BitConverter]::ToUInt16($header,4)
-            return ($header[0] -eq 0 -and $header[1] -eq 0 -and $header[2] -eq 1 -and $header[3] -eq 0 -and $count -gt 0)
-        } finally { $stream.Dispose() }
-    } catch { return $false }
+        $bytes = [System.IO.File]::ReadAllBytes($Path)
+        if ($bytes.Length -lt 22 -or
+            [BitConverter]::ToUInt16($bytes,0) -ne 0 -or
+            [BitConverter]::ToUInt16($bytes,2) -ne 1) { return $false }
+
+        $count = [BitConverter]::ToUInt16($bytes,4)
+        $directoryLength = 6 + (16 * $count)
+        if ($count -lt 1 -or $directoryLength -gt $bytes.Length) { return $false }
+
+        for ($index = 0; $index -lt $count; $index++) {
+            $entryOffset = 6 + (16 * $index)
+            $width = if ($bytes[$entryOffset] -eq 0) { 256 } else { [int]$bytes[$entryOffset] }
+            $height = if ($bytes[$entryOffset + 1] -eq 0) { 256 } else { [int]$bytes[$entryOffset + 1] }
+            $imageSize = [long][BitConverter]::ToUInt32($bytes,$entryOffset + 8)
+            $imageOffset = [long][BitConverter]::ToUInt32($bytes,$entryOffset + 12)
+
+            if ($imageSize -lt 8 -or $imageSize -gt [int]::MaxValue -or
+                $imageOffset -lt $directoryLength -or
+                ($imageOffset + $imageSize) -gt $bytes.Length) { return $false }
+
+            $offset = [int]$imageOffset
+            $isPng = $imageSize -ge 24 -and
+                $bytes[$offset] -eq 137 -and $bytes[$offset + 1] -eq 80 -and
+                $bytes[$offset + 2] -eq 78 -and $bytes[$offset + 3] -eq 71 -and
+                $bytes[$offset + 4] -eq 13 -and $bytes[$offset + 5] -eq 10 -and
+                $bytes[$offset + 6] -eq 26 -and $bytes[$offset + 7] -eq 10
+
+            if ($isPng) {
+                if ([System.Text.Encoding]::ASCII.GetString($bytes,$offset + 12,4) -ne 'IHDR') { return $false }
+                $pngWidth = [int](($bytes[$offset + 16] -shl 24) -bor ($bytes[$offset + 17] -shl 16) -bor ($bytes[$offset + 18] -shl 8) -bor $bytes[$offset + 19])
+                $pngHeight = [int](($bytes[$offset + 20] -shl 24) -bor ($bytes[$offset + 21] -shl 16) -bor ($bytes[$offset + 22] -shl 8) -bor $bytes[$offset + 23])
+                if ($pngWidth -ne $width -or $pngHeight -ne $height) { return $false }
+            } else {
+                if ($imageSize -lt 40) { return $false }
+                $headerSize = [long][BitConverter]::ToUInt32($bytes,$offset)
+                if ($headerSize -lt 40 -or $headerSize -gt $imageSize) { return $false }
+                $dibWidth = [BitConverter]::ToInt32($bytes,$offset + 4)
+                $dibHeight = [BitConverter]::ToInt32($bytes,$offset + 8)
+                $dibPlanes = [BitConverter]::ToUInt16($bytes,$offset + 12)
+                $bitCount = [BitConverter]::ToUInt16($bytes,$offset + 14)
+                $absoluteHeight = [Math]::Abs([long]$dibHeight)
+                if ($dibWidth -ne $width -or
+                    ($absoluteHeight -ne $height -and $absoluteHeight -ne (2 * $height)) -or
+                    $dibPlanes -ne 1 -or $bitCount -le 0) { return $false }
+            }
+        }
+        return $true
+    } catch {
+        return $false
+    }
 }
 
 function Get-ShortcutIconPathFromLocation {
