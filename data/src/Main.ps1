@@ -795,6 +795,12 @@ function Invoke-ApplyPipeline {
                 Set-ShortcutIcon -ShortcutPath $s.Path -IcoPath $r.IcoPath
             }
 
+            # Ask Explorer to re-read the individual item after its icon path
+            # is persisted. This is important for cached .url and .lnk icons.
+            if (Get-Command Update-ExplorerItemIcon -ErrorAction SilentlyContinue) {
+                $null = Update-ExplorerItemIcon -Path ([string]$s.Path)
+            }
+
             # A converted .url source is deleted only after the new .lnk has
             # been safely backed up and its custom icon has been persisted.
             if ($s.PSObject.Properties.Name -contains 'IsNewlyConvertedUrlShortcut' -and
