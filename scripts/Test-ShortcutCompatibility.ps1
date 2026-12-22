@@ -95,8 +95,15 @@ foreach ($token in @("'/api/open-logs'","'/api/update-check'","'/api/update-inst
 foreach ($token in @('$elevatedRestoreQueue = New-Object System.Collections.Generic.List[object]','Invoke-ElevatedShortcutIconUpdates -Updates $restoreUpdates','Test-ShortcutAccessDeniedException -Exception $_.Exception')) {
     if (-not $iconBackupText.Contains($token)) { throw "Protected shortcut Undo/Restore elevation is missing: $token" }
 }
-foreach ($token in @('for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++)','Set-NativeShellLinkIcon','Get-NativeShellLinkInfo','New-NativeShellLink','function Test-ShortcutAccessDeniedException','function Invoke-ElevatedShortcutIconUpdates','ACCESS_DENIED:')) {
-    if (-not $shortcutToolsText.Contains($token)) { throw "Unicode-safe shortcut icon writing is missing: $token" }
+foreach ($token in @('for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++)','Set-NativeShellLinkIcon','Get-NativeShellLinkInfo','New-NativeShellLink','function Test-ShortcutAccessDeniedException','function Invoke-ElevatedShortcutIconUpdates','ACCESS_DENIED:','function Test-ValidIcoFile','BITMAPINFOHEADER','System.Drawing.Image]::FromStream')) {
+    if (-not $shortcutToolsText.Contains($token)) { throw "Unicode-safe shortcut/ICO validation is missing: $token" }
+}
+$explorerRefreshText = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\data\src\ExplorerRefresh.ps1') -Raw
+foreach ($token in @('function Update-ExplorerItemIcon','0x00002000','0x0005','StringToHGlobalUni')) {
+    if (-not $explorerRefreshText.Contains($token)) { throw "Per-item Explorer icon refresh is missing: $token" }
+}
+if (-not $mainRuntimeText.Contains('Update-ExplorerItemIcon -Path ([string]$s.Path)')) {
+    throw 'The apply pipeline must notify Explorer after each item icon is persisted.'
 }
 foreach ($token in @('IShellLinkW','IPersistFileW','000214F9-0000-0000-C000-000000000046','SetIconLocation','persist.Load','persist.Save','StringBuilder','LPWStr')) {
     if (-not $nativeShellLinksText.Contains($token)) { throw "Native Unicode Shell Link support is missing: $token" }
@@ -135,7 +142,14 @@ if ($fallbackRoundTrip.Count -ne 1 -or
 }
 if ($webServerText -notmatch 'ShowMaximizedAndForeground\(\$hwnd\)' -or
     $webServerText -notmatch '\$attempt -lt 30') {
-    throw 'Post-apply Explorer must be maximized and focused.'
+    throw 'The explicit Explorer folder-opening helper must remain available.'
+}
+$finishEndpointMatch = [regex]::Match($webServerText,'(?s)if \(\$path -eq ''/api/finish'' -and \$method -eq ''POST''\)(.*?)(?=\n    if \(\$path -eq ''/api/key-status'')')
+if (-not $finishEndpointMatch.Success -or
+    $finishEndpointMatch.Groups[1].Value.Contains('Open-FolderLargeIcons') -or
+    $finishEndpointMatch.Groups[1].Value.Contains('explorer.exe') -or
+    $finishEndpointMatch.Groups[1].Value.Contains('$Session.Ctx.Folder')) {
+    throw 'Finishing an icon run must not automatically open the processed folder in Explorer.'
 }
 foreach ($token in @('ProgramIconNames','IsProgramIcon','Get-EmulatorLauncherFamily','ryujinx|ryubing')) {
     if ($webServerText -notmatch [regex]::Escape($token)) { throw "Game Library emulator-app routing is missing: $token" }
@@ -286,6 +300,7 @@ function Get-SafeFileName {
 . (Join-Path $PSScriptRoot '..\data\src\ShortcutTools.ps1')
 . (Join-Path $PSScriptRoot '..\data\src\ShortcutFormats.ps1')
 . (Join-Path $PSScriptRoot '..\data\src\IconTools.ps1')
+. (Join-Path $PSScriptRoot '..\data\src\ExplorerRefresh.ps1')
 . (Join-Path $PSScriptRoot '..\data\src\IconBackup.ps1')
 . (Join-Path $PSScriptRoot '..\data\src\SelfUpdate.ps1')
 
@@ -376,17 +391,52 @@ try {
     # Verify the same icon write path used by the app preserves the shortcut's
     # original launch target and command-line arguments.
     $emulatorPath = Join-Path $testRoot 'Test Emulator.exe'
-    $urlPath = Join-Path $testRoot 'Test Steam Game.url'
+    $urlFolder = Join-Path $testRoot 'OneDrive\Masaüstü\games'
+    New-Item -ItemType Directory -Path $urlFolder -Force | Out-Null
+    $urlPath = Join-Path $urlFolder 'Just Cause 3.url'
     $icoPath = Join-Path $testRoot 'Test Game.ico'
     [System.IO.File]::WriteAllText($emulatorPath,'test executable placeholder')
-    [System.IO.File]::WriteAllText($urlPath,("[InternetShortcut]" + [Environment]::NewLine + "URL=steam://rungameid/123456"))
+    [System.IO.File]::WriteAllText($urlPath,("[InternetShortcut]" + [Environment]::NewLine + "URL=steam://rungameid/225540"))
 
-    [byte[]]$icoBytes = @(0,0,1,0,1,0,1,1,0,0,1,0,1,0,22,0,0,0,2,0,0,0)
-    [System.IO.File]::WriteAllBytes($icoPath,$icoBytes)
+    function New-TestIcoFile {
+        param([Parameter(Mandatory)][string]$Path,[Parameter(Mandatory)][System.Drawing.Color]$Color)
+        $bitmap = [System.Drawing.Bitmap]::new(32,32)
+        $graphics = $null
+        $pngStream = [System.IO.MemoryStream]::new()
+        try {
+            $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+            $graphics.Clear($Color)
+            $bitmap.Save($pngStream,[System.Drawing.Imaging.ImageFormat]::Png)
+            $pngBytes = $pngStream.ToArray()
+
+            # One real 32x32 PNG-backed ICO directory entry.
+            $icoBytes = New-Object byte[] (22 + $pngBytes.Length)
+            $icoBytes[2] = 1
+            $icoBytes[4] = 1
+            $icoBytes[6] = 32
+            $icoBytes[7] = 32
+            $icoBytes[10] = 1
+            $icoBytes[12] = 32
+            [Array]::Copy([BitConverter]::GetBytes([uint32]$pngBytes.Length),0,$icoBytes,14,4)
+            [Array]::Copy([BitConverter]::GetBytes([uint32]22),0,$icoBytes,18,4)
+            [Array]::Copy($pngBytes,0,$icoBytes,22,$pngBytes.Length)
+            [System.IO.File]::WriteAllBytes($Path,$icoBytes)
+        } finally {
+            if ($null -ne $graphics) { $graphics.Dispose() }
+            $bitmap.Dispose()
+            $pngStream.Dispose()
+        }
+    }
+    New-TestIcoFile -Path $icoPath -Color ([System.Drawing.Color]::FromArgb(255,35,105,185))
     $icoPath2 = Join-Path $testRoot 'Test Game Second.ico'
-    [System.IO.File]::WriteAllBytes($icoPath2,$icoBytes)
+    New-TestIcoFile -Path $icoPath2 -Color ([System.Drawing.Color]::FromArgb(255,185,75,45))
     if (-not (Test-ValidIcoFile -Path $icoPath) -or -not (Test-ValidIcoFile -Path $icoPath2)) {
-        throw 'ICO validator rejected one of the structurally valid test icons.'
+        throw 'ICO validator rejected a valid PNG-backed test icon.'
+    }
+    $invalidIcoPath = Join-Path $testRoot 'Truncated.ico'
+    [System.IO.File]::WriteAllBytes($invalidIcoPath,[byte[]]@(0,0,1,0,1,0,32,32,0,0,1,0,32,0,0,0,0,0,22,0,0,0))
+    if (Test-ValidIcoFile -Path $invalidIcoPath) {
+        throw 'ICO validator accepted a header-only file with no embedded image payload.'
     }
 
     # Result JSON must remain a flat list after conversion. This catches the
@@ -563,7 +613,7 @@ try {
     $urlSchemeAccepted = Test-SupportedLauncherUri -Url ([string]$urlParsed.Url)
     $urlFilesSeen = @(Get-ChildItem -LiteralPath $testRoot -Recurse -File -Force -ErrorAction Stop | Where-Object { $_.Extension -in @('.url','.website') })
     $urlEntries = @(Get-InternetShortcuts -Folder $testRoot | Where-Object { [string]::Equals([string]$_.Path,[string]$urlPath,[System.StringComparison]::OrdinalIgnoreCase) })
-    if (-not $urlFileExists -or -not $urlSchemeAccepted -or $urlEntries.Count -ne 1 -or [string]$urlEntries[0].Url -ne 'steam://rungameid/123456') {
+    if (-not $urlFileExists -or -not $urlSchemeAccepted -or $urlEntries.Count -ne 1 -or [string]$urlEntries[0].Url -ne 'steam://rungameid/225540') {
         $foundFiles = ($urlFilesSeen | ForEach-Object { $_.FullName + ' [' + $_.Extension + ']' }) -join '; '
         throw "Internet Shortcut discovery failed. FileExists=$urlFileExists; ParsedUrl='$($urlParsed.Url)'; Scheme='$($urlParsed.Scheme)'; SchemeAccepted=$urlSchemeAccepted; FilesSeen=$($urlFilesSeen.Count) [$foundFiles]; Entries=$($urlEntries.Count); Root='$testRoot'."
     }
@@ -619,15 +669,19 @@ try {
     $urlInfoBefore = Get-InternetShortcutInfo -Path $urlPath
     if ($urlInfoBefore.Scheme -ne 'steam') { throw 'Steam .url scheme was not parsed correctly.' }
     $urlSelected = @(Get-ShortcutsFromPaths -Paths @($urlPath))
-    if ($urlSelected.Count -ne 1 -or -not [bool]$urlSelected[0].IsInternetShortcut -or [string]$urlSelected[0].InternetUrl -ne 'steam://rungameid/123456') {
+    if ($urlSelected.Count -ne 1 -or -not [bool]$urlSelected[0].IsInternetShortcut -or [string]$urlSelected[0].InternetUrl -ne 'steam://rungameid/225540') {
         throw 'Selecting a native .url file did not produce an editable Internet Shortcut item.'
     }
     Set-InternetShortcutIcon -ShortcutPath $urlPath -IcoPath $icoPath
     $urlInfoAfter = Get-InternetShortcutInfo -Path $urlPath
-    if ($urlInfoAfter.Url -ne 'steam://rungameid/123456' -or $urlInfoAfter.IconFile -ine $icoPath -or $urlInfoAfter.IconIndex -ne 0) {
-        throw 'Native .url icon update changed its launcher URI or failed to persist IconFile/IconIndex.'
+    if ($urlInfoAfter.Url -ne 'steam://rungameid/225540' -or $urlInfoAfter.IconFile -ine $icoPath -or
+        $urlInfoAfter.IconIndex -ne 0 -or -not (Test-ValidIcoFile -Path $urlInfoAfter.IconFile)) {
+        throw 'Just Cause 3 .url icon update changed its Steam URI or failed to persist a valid ICO reference.'
     }
-    if ($urlEntries.Count -ne 1 -or $urlEntries[0].Url -ne 'steam://rungameid/123456') {
+    if (-not (Update-ExplorerItemIcon -Path $urlPath)) {
+        throw 'The Shell did not accept an item-specific icon refresh for the Just Cause 3 .url fixture.'
+    }
+    if ($urlEntries.Count -ne 1 -or $urlEntries[0].Url -ne 'steam://rungameid/225540') {
         throw 'Internet Shortcut discovery did not return the expected Steam launcher URI.'
     }
     $convertedPath = Convert-InternetShortcut -Shortcut $urlEntries[0] -RemoveOriginal:$false
@@ -702,8 +756,8 @@ try {
         Path = $urlPath
         Name = 'Steam URL restore test'
         NormalizedName = 'steam-url-restore-test'
-        Target = 'steam://rungameid/123456'
-        InternetUrl = 'steam://rungameid/123456'
+        Target = 'steam://rungameid/225540'
+        InternetUrl = 'steam://rungameid/225540'
         Arguments = ''
         WorkingDirectory = $testRoot
         IconLocation = '"' + $icoPath + '",0'
@@ -721,7 +775,7 @@ try {
         throw "Undo did not restore the native Internet Shortcut: $($urlRestoreOutcome.message)"
     }
     $urlInfoRestored = Get-InternetShortcutInfo -Path $urlPath
-    if ($urlInfoRestored.Url -ne 'steam://rungameid/123456' -or $urlInfoRestored.IconFile -ine $icoPath) {
+    if ($urlInfoRestored.Url -ne 'steam://rungameid/225540' -or $urlInfoRestored.IconFile -ine $icoPath) {
         throw 'Undo did not restore the previous .url icon reference and launch URI.'
     }
 
