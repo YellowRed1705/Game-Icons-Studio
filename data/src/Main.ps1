@@ -920,6 +920,9 @@ function Invoke-ApplyPipeline {
                 if ($null -ne $result -and [bool]$result.Success) {
                     $queued.Item.Status = 'Updated'
                     $queued.Item.Detail = '-> ' + [System.IO.Path]::GetFileName($queued.IcoPath) + ' (administrator approval)'
+                    if (Get-Command Update-ExplorerItemIcon -ErrorAction SilentlyContinue) {
+                        $null = Update-ExplorerItemIcon -Path ([string]$queued.Item.Path)
+                    }
                     Write-Log "Updated protected shortcut with administrator approval: $($queued.Item.Name)" 'OK' $true
                 } else {
                     $queued.Item.Status = 'Failed'
