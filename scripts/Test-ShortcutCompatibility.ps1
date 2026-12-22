@@ -95,12 +95,15 @@ foreach ($token in @("'/api/open-logs'","'/api/update-check'","'/api/update-inst
 foreach ($token in @('$elevatedRestoreQueue = New-Object System.Collections.Generic.List[object]','Invoke-ElevatedShortcutIconUpdates -Updates $restoreUpdates','Test-ShortcutAccessDeniedException -Exception $_.Exception')) {
     if (-not $iconBackupText.Contains($token)) { throw "Protected shortcut Undo/Restore elevation is missing: $token" }
 }
-foreach ($token in @('for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++)','Set-NativeShellLinkIcon','Get-NativeShellLinkInfo','New-NativeShellLink','function Test-ShortcutAccessDeniedException','function Invoke-ElevatedShortcutIconUpdates','ACCESS_DENIED:','function Test-ValidIcoFile','BITMAPINFOHEADER','System.Drawing.Image]::FromStream')) {
+foreach ($token in @('for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++)','Set-NativeShellLinkIcon','Get-NativeShellLinkInfo','New-NativeShellLink','function Test-ShortcutAccessDeniedException','function Invoke-ElevatedShortcutIconUpdates','ACCESS_DENIED:','function Test-ValidIcoFile','directoryLength','imageOffset','IHDR')) {
     if (-not $shortcutToolsText.Contains($token)) { throw "Unicode-safe shortcut/ICO validation is missing: $token" }
 }
 $explorerRefreshText = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\data\src\ExplorerRefresh.ps1') -Raw
 foreach ($token in @('function Update-ExplorerItemIcon','0x00002000','0x0005','StringToHGlobalUni')) {
     if (-not $explorerRefreshText.Contains($token)) { throw "Per-item Explorer icon refresh is missing: $token" }
+}
+if (-not $mainRuntimeText.Contains("'.ico-stage-' + [guid]::NewGuid().ToString('N') + '.ico'")) {
+    throw 'Generated ICO staging must use an ICO extension, not a generic temporary-file extension.'
 }
 if (-not $mainRuntimeText.Contains('Update-ExplorerItemIcon -Path ([string]$s.Path)')) {
     throw 'The apply pipeline must notify Explorer after each item icon is persisted.'
