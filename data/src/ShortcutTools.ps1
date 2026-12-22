@@ -83,18 +83,87 @@ function Get-Shortcuts {
 }
 
 function Test-ValidIcoFile {
+    <#
+        Validate the complete ICO directory and every embedded image entry.
+        A valid four-byte ICO signature alone is not enough: Windows can
+        persist such a path successfully while Explorer displays a blank icon.
+    #>
     param([Parameter(Mandatory)][string]$Path)
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+
     try {
-        $stream = [System.IO.File]::OpenRead($Path)
-        try {
-            if ($stream.Length -lt 22) { return $false }
-            $header = New-Object byte[] 6
-            if ($stream.Read($header,0,6) -ne 6) { return $false }
-            $count = [BitConverter]::ToUInt16($header,4)
-            return ($header[0] -eq 0 -and $header[1] -eq 0 -and $header[2] -eq 1 -and $header[3] -eq 0 -and $count -gt 0)
-        } finally { $stream.Dispose() }
-    } catch { return $false }
+        $bytes = [System.IO.File]::ReadAllBytes($Path)
+        if ($bytes.Length -lt 22) { return $false }
+        if ([BitConverter]::ToUInt16($bytes,0) -ne 0 -or
+            [BitConverter]::ToUInt16($bytes,2) -ne 1) { return $false }
+
+        $count = [BitConverter]::ToUInt16($bytes,4)
+        if ($count -le 0) { return $false }
+        $directoryLength = 6 + (16 * $count)
+        if ($directoryLength -gt $bytes.Length) { return $false }
+
+        for ($index = 0; $index -lt $count; $index++) {
+            $entryOffset = 6 + (16 * $index)
+            $width = if ($bytes[$entryOffset] -eq 0) { 256 } else { [int]$bytes[$entryOffset] }
+            $height = if ($bytes[$entryOffset + 1] -eq 0) { 256 } else { [int]$bytes[$entryOffset + 1] }
+            $imageSize = [long][BitConverter]::ToUInt32($bytes,$entryOffset + 8)
+            $imageOffset = [long][BitConverter]::ToUInt32($bytes,$entryOffset + 12)
+
+            if ($imageSize -lt 8 -or $imageSize -gt [int]::MaxValue -or
+                $imageOffset -lt $directoryLength -or $imageOffset -gt $bytes.Length -or
+                ($imageOffset + $imageSize) -gt $bytes.Length) {
+                return $false
+            }
+
+            $isPng = $imageSize -ge 24 -and
+                $bytes[$imageOffset] -eq 137 -and $bytes[$imageOffset + 1] -eq 80 -and
+                $bytes[$imageOffset + 2] -eq 78 -and $bytes[$imageOffset + 3] -eq 71 -and
+                $bytes[$imageOffset + 4] -eq 13 -and $bytes[$imageOffset + 5] -eq 10 -and
+                $bytes[$imageOffset + 6] -eq 26 -and $bytes[$imageOffset + 7] -eq 10
+
+            if ($isPng) {
+                if ([System.Text.Encoding]::ASCII.GetString($bytes,[int]$imageOffset + 12,4) -ne 'IHDR') { return $false }
+                $pngWidth = [int](($bytes[$imageOffset + 16] -shl 24) -bor ($bytes[$imageOffset + 17] -shl 16) -bor ($bytes[$imageOffset + 18] -shl 8) -bor $bytes[$imageOffset + 19])
+                $pngHeight = [int](($bytes[$imageOffset + 20] -shl 24) -bor ($bytes[$imageOffset + 21] -shl 16) -bor ($bytes[$imageOffset + 22] -shl 8) -bor $bytes[$imageOffset + 23])
+                if ($pngWidth -ne $width -or $pngHeight -ne $height) { return $false }
+
+                # Decode the PNG payload as well as checking its container header.
+                # The elevated PowerShell 5.1 worker does not load IconTools.ps1.
+                # Load GDI+ here so ICO validation behaves identically in both paths.
+                Add-Type -AssemblyName System.Drawing -ErrorAction SilentlyContinue | Out-Null
+                $payload = New-Object byte[] ([int]$imageSize)
+                [Array]::Copy($bytes,[int]$imageOffset,$payload,0,[int]$imageSize)
+                $imageStream = [System.IO.MemoryStream]::new($payload)
+                $decodedImage = $null
+                try {
+                    $decodedImage = [System.Drawing.Image]::FromStream($imageStream,$true,$true)
+                    if ($decodedImage.Width -ne $width -or $decodedImage.Height -ne $height) { return $false }
+                } finally {
+                    if ($null -ne $decodedImage) { $decodedImage.Dispose() }
+                    $imageStream.Dispose()
+                }
+            } else {
+                # Legacy BMP/DIB ICO entries store a BITMAPINFOHEADER (or larger)
+                # and normally double biHeight for the XOR + AND image masks.
+                if ($imageSize -lt 40) { return $false }
+                $headerSize = [long][BitConverter]::ToUInt32($bytes,[int]$imageOffset)
+                if ($headerSize -lt 40 -or $headerSize -gt $imageSize) { return $false }
+                $dibWidth = [BitConverter]::ToInt32($bytes,[int]$imageOffset + 4)
+                $dibHeight = [BitConverter]::ToInt32($bytes,[int]$imageOffset + 8)
+                $dibPlanes = [BitConverter]::ToUInt16($bytes,[int]$imageOffset + 12)
+                $bitCount = [BitConverter]::ToUInt16($bytes,[int]$imageOffset + 14)
+                $absoluteHeight = [Math]::Abs([long]$dibHeight)
+                if ($dibWidth -ne $width -or
+                    ($absoluteHeight -ne $height -and $absoluteHeight -ne (2 * $height)) -or
+                    $dibPlanes -ne 1 -or $bitCount -le 0) {
+                    return $false
+                }
+            }
+        }
+        return $true
+    } catch {
+        return $false
+    }
 }
 
 function Get-ShortcutIconPathFromLocation {

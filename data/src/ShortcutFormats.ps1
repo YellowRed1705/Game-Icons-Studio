@@ -34,11 +34,57 @@ function Get-ShortcutLauncherType {
     return 'Generated Windows Shell Link (.lnk)'
 }
 
+function Get-GisInternetShortcutEncodingInfo {
+    <#
+        Internet Shortcut files are INI-style files. Without a BOM, Windows
+        reads them using the active ANSI code page; .NET Core's Encoding.Default
+        is UTF-8 and must not be used for this file format.
+    #>
+    param([Parameter(Mandatory)][byte[]]$Bytes)
+
+    if ($Bytes.Length -ge 3 -and $Bytes[0] -eq 0xEF -and $Bytes[1] -eq 0xBB -and $Bytes[2] -eq 0xBF) {
+        return [PSCustomObject]@{
+            Encoding = [System.Text.UTF8Encoding]::new($false,$true)
+            Bom = [byte[]](0xEF,0xBB,0xBF)
+            Offset = 3
+        }
+    }
+    if ($Bytes.Length -ge 2 -and $Bytes[0] -eq 0xFF -and $Bytes[1] -eq 0xFE) {
+        return [PSCustomObject]@{ Encoding = [System.Text.Encoding]::Unicode; Bom = [byte[]](0xFF,0xFE); Offset = 2 }
+    }
+    if ($Bytes.Length -ge 2 -and $Bytes[0] -eq 0xFE -and $Bytes[1] -eq 0xFF) {
+        return [PSCustomObject]@{ Encoding = [System.Text.Encoding]::BigEndianUnicode; Bom = [byte[]](0xFE,0xFF); Offset = 2 }
+    }
+
+    try {
+        try { Add-Type -AssemblyName System.Text.Encoding.CodePages -ErrorAction Stop | Out-Null } catch { }
+        try {
+            [System.Text.Encoding]::RegisterProvider([System.Text.CodePagesEncodingProvider]::Instance)
+        } catch { }
+
+        $ansiCodePage = [System.Globalization.CultureInfo]::CurrentCulture.TextInfo.ANSICodePage
+        if ($ansiCodePage -le 0) { throw 'The active Windows ANSI code page could not be determined.' }
+        $ansiEncoding = [System.Text.Encoding]::GetEncoding(
+            $ansiCodePage,
+            [System.Text.EncoderFallback]::ExceptionFallback,
+            [System.Text.DecoderFallback]::ReplacementFallback
+        )
+        return [PSCustomObject]@{ Encoding = $ansiEncoding; Bom = [byte[]]@(); Offset = 0 }
+    } catch {
+        throw "Could not initialize the Windows ANSI encoding for this Internet Shortcut: $($_.Exception.Message)"
+    }
+}
+
 function Get-InternetShortcutInfo {
     param([Parameter(Mandatory)][string]$Path)
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw "Internet shortcut not found: $Path" }
+
+    $bytes = [System.IO.File]::ReadAllBytes($Path)
+    $encodingInfo = Get-GisInternetShortcutEncodingInfo -Bytes $bytes
+    $body = $encodingInfo.Encoding.GetString($bytes,$encodingInfo.Offset,$bytes.Length-$encodingInfo.Offset)
+
     $url = ''; $iconFile = ''; $iconIndex = 0; $inSection = $false
-    foreach ($line in [System.IO.File]::ReadAllLines($Path)) {
+    foreach ($line in [regex]::Split($body,'\r\n|\n|\r')) {
         if ($line -match '^\s*\[(?<section>[^\]]+)\]\s*$') {
             $inSection = ([string]$matches['section'] -ieq 'InternetShortcut')
             continue
@@ -62,54 +108,96 @@ function Get-InternetShortcutInfo {
 function Set-InternetShortcutIconFile {
     param([Parameter(Mandatory)][string]$Path,[Parameter(Mandatory)][string]$IcoPath)
     if (-not (Test-ValidIcoFile -Path $IcoPath)) { throw "Icon file is missing or invalid: $IcoPath" }
+
     $fullPath = [System.IO.Path]::GetFullPath($Path)
     $fullIco = [System.IO.Path]::GetFullPath($IcoPath)
+    $originalInfo = Get-InternetShortcutInfo -Path $fullPath
+    $originalUrl = [string]$originalInfo.Url
+    if ([string]::IsNullOrWhiteSpace($originalUrl)) { throw "Internet Shortcut has no launcher URI: $fullPath" }
+    $expectedIcoHash = (Get-FileHash -LiteralPath $fullIco -Algorithm SHA256 -ErrorAction Stop).Hash
+
     $bytes = [System.IO.File]::ReadAllBytes($fullPath)
-    $encoding = [System.Text.Encoding]::Default
-    $bom = [byte[]]@()
-    $offset = 0
-    if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) {
-        $encoding = New-Object System.Text.UTF8Encoding($false); $bom = [byte[]](0xEF,0xBB,0xBF); $offset = 3
-    } elseif ($bytes.Length -ge 2 -and $bytes[0] -eq 0xFF -and $bytes[1] -eq 0xFE) {
-        $encoding = [System.Text.Encoding]::Unicode; $bom = [byte[]](0xFF,0xFE); $offset = 2
-    } elseif ($bytes.Length -ge 2 -and $bytes[0] -eq 0xFE -and $bytes[1] -eq 0xFF) {
-        $encoding = [System.Text.Encoding]::BigEndianUnicode; $bom = [byte[]](0xFE,0xFF); $offset = 2
-    }
+    $encodingInfo = Get-GisInternetShortcutEncodingInfo -Bytes $bytes
+    $encoding = $encodingInfo.Encoding
+    $bom = [byte[]]$encodingInfo.Bom
+    $offset = [int]$encodingInfo.Offset
     $body = $encoding.GetString($bytes,$offset,$bytes.Length-$offset)
-    $crlf = ([string][char]13) + [char]10; $lf = [string][char]10; $cr = [string][char]13
+
+    $crlf = ([string][char]13) + [char]10
+    $lf = [string][char]10
+    $cr = [string][char]13
     if ($body.Contains($crlf)) { $newline = $crlf } elseif ($body.Contains($lf)) { $newline = $lf } elseif ($body.Contains($cr)) { $newline = $cr } else { $newline = $crlf }
     $trailing = $body.EndsWith($lf) -or $body.EndsWith($cr)
     $lines = [regex]::Split($body,'\r\n|\n|\r')
-    $start = -1; $end = $lines.Count
-    for ($i=0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match '^\s*\[InternetShortcut\]\s*$') { $start=$i; break } }
+    $start = -1
+    $end = $lines.Count
+    for ($i=0; $i -lt $lines.Count; $i++) {
+        if ($lines[$i] -match '^\s*\[InternetShortcut\]\s*$') { $start=$i; break }
+    }
     if ($start -lt 0) { throw "No [InternetShortcut] section was found: $fullPath" }
-    for ($i=$start+1; $i -lt $lines.Count; $i++) { if ($lines[$i] -match '^\s*\[[^\]]+\]\s*$') { $end=$i; break } }
+    for ($i=$start+1; $i -lt $lines.Count; $i++) {
+        if ($lines[$i] -match '^\s*\[[^\]]+\]\s*$') { $end=$i; break }
+    }
+
     $out = New-Object 'System.Collections.Generic.List[string]'
     for ($i=0; $i -lt $start; $i++) { $out.Add([string]$lines[$i]) }
-    $out.Add([string]$lines[$start]); $out.Add('IconFile=' + $fullIco); $out.Add('IconIndex=0')
-    for ($i=$start+1; $i -lt $end; $i++) { if ($lines[$i] -notmatch '^\s*(IconFile|IconIndex)\s*=') { $out.Add([string]$lines[$i]) } }
+    $out.Add([string]$lines[$start])
+    $out.Add('IconFile=' + $fullIco)
+    $out.Add('IconIndex=0')
+    for ($i=$start+1; $i -lt $end; $i++) {
+        if ($lines[$i] -notmatch '^\s*(IconFile|IconIndex)\s*=') { $out.Add([string]$lines[$i]) }
+    }
     for ($i=$end; $i -lt $lines.Count; $i++) { $out.Add([string]$lines[$i]) }
+
     $newBody = [string]::Join($newline,$out.ToArray())
     if ($trailing -and -not ($newBody.EndsWith($lf) -or $newBody.EndsWith($cr))) { $newBody += $newline }
     $attributes = [System.IO.File]::GetAttributes($fullPath)
     $wasReadOnly = (($attributes -band [System.IO.FileAttributes]::ReadOnly) -ne 0)
     $tempPath = Join-Path (Split-Path -Parent $fullPath) ('.gis-' + [guid]::NewGuid().ToString('N') + '.tmp')
+
     try {
         if ($wasReadOnly) { [System.IO.File]::SetAttributes($fullPath,($attributes -band (-bnot [System.IO.FileAttributes]::ReadOnly))) }
-        $content = $encoding.GetBytes($newBody)
+
+        try {
+            $content = $encoding.GetBytes($newBody)
+        } catch [System.Text.EncoderFallbackException] {
+            # Use a BOM-marked UTF-16LE INI file if the ANSI code page cannot
+            # represent every character in the absolute icon file path.
+            $encoding = [System.Text.Encoding]::Unicode
+            $bom = [byte[]](0xFF,0xFE)
+            $content = $encoding.GetBytes($newBody)
+        }
+
         if ($bom.Length -gt 0) {
             $complete = New-Object byte[] ($bom.Length + $content.Length)
             [Array]::Copy($bom,0,$complete,0,$bom.Length)
             [Array]::Copy($content,0,$complete,$bom.Length,$content.Length)
             [System.IO.File]::WriteAllBytes($tempPath,$complete)
-        } else { [System.IO.File]::WriteAllBytes($tempPath,$content) }
+        } else {
+            [System.IO.File]::WriteAllBytes($tempPath,$content)
+        }
         Move-Item -LiteralPath $tempPath -Destination $fullPath -Force -ErrorAction Stop
     } finally {
         if (Test-Path -LiteralPath $tempPath -PathType Leaf) { Remove-Item -LiteralPath $tempPath -Force -ErrorAction SilentlyContinue }
-        if ($wasReadOnly -and (Test-Path -LiteralPath $fullPath -PathType Leaf)) { try { [System.IO.File]::SetAttributes($fullPath,$attributes) } catch { } }
+        if ($wasReadOnly -and (Test-Path -LiteralPath $fullPath -PathType Leaf)) {
+            try { [System.IO.File]::SetAttributes($fullPath,$attributes) } catch { }
+        }
     }
+
     $verify = Get-InternetShortcutInfo -Path $fullPath
-    if ($verify.IconFile -ine $fullIco -or $verify.IconIndex -ne 0) { throw "Windows did not persist IconFile/IconIndex in '$fullPath'." }
+    if ($verify.Url -cne $originalUrl) {
+        throw "The Internet Shortcut launcher URI changed while updating its icon: '$fullPath'."
+    }
+    if ($verify.IconFile -ine $fullIco -or $verify.IconIndex -ne 0) {
+        throw "Windows did not persist the requested IconFile/IconIndex in '$fullPath'."
+    }
+    if (-not (Test-ValidIcoFile -Path $verify.IconFile)) {
+        throw "The Internet Shortcut now points to a missing or invalid ICO: $($verify.IconFile)"
+    }
+    $persistedIcoHash = (Get-FileHash -LiteralPath $verify.IconFile -Algorithm SHA256 -ErrorAction Stop).Hash
+    if ($persistedIcoHash -ine $expectedIcoHash) {
+        throw "The Internet Shortcut icon file changed during the update: '$($verify.IconFile)'."
+    }
     return $true
 }
 

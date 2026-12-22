@@ -795,6 +795,12 @@ function Invoke-ApplyPipeline {
                 Set-ShortcutIcon -ShortcutPath $s.Path -IcoPath $r.IcoPath
             }
 
+            # Ask Explorer to re-read the individual item after its icon path
+            # is persisted. This is important for cached .url and .lnk icons.
+            if (Get-Command Update-ExplorerItemIcon -ErrorAction SilentlyContinue) {
+                $null = Update-ExplorerItemIcon -Path ([string]$s.Path)
+            }
+
             # A converted .url source is deleted only after the new .lnk has
             # been safely backed up and its custom icon has been persisted.
             if ($s.PSObject.Properties.Name -contains 'IsNewlyConvertedUrlShortcut' -and
@@ -914,6 +920,9 @@ function Invoke-ApplyPipeline {
                 if ($null -ne $result -and [bool]$result.Success) {
                     $queued.Item.Status = 'Updated'
                     $queued.Item.Detail = '-> ' + [System.IO.Path]::GetFileName($queued.IcoPath) + ' (administrator approval)'
+                    if (Get-Command Update-ExplorerItemIcon -ErrorAction SilentlyContinue) {
+                        $null = Update-ExplorerItemIcon -Path ([string]$queued.Item.Path)
+                    }
                     Write-Log "Updated protected shortcut with administrator approval: $($queued.Item.Name)" 'OK' $true
                 } else {
                     $queued.Item.Status = 'Failed'

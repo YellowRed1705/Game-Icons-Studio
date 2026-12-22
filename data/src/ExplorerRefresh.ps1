@@ -36,6 +36,34 @@ function Update-ExplorerIcons {
     }
 }
 
+function Update-ExplorerItemIcon {
+    <#
+        Invalidates the Shell icon cache for one changed shortcut/folder.
+        SHCNE_UPDATEITEM + SHCNF_PATHW makes Explorer re-read the item's
+        current IconLocation / InternetShortcut IconFile value.
+    #>
+    param([Parameter(Mandatory)][string]$Path)
+
+    if ([string]::IsNullOrWhiteSpace($Path)) { return $false }
+    try {
+        $fullPath = [System.IO.Path]::GetFullPath($Path)
+        if (-not (Test-Path -LiteralPath $fullPath)) { return $false }
+
+        Initialize-ShellApi
+        $pathPointer = [System.Runtime.InteropServices.Marshal]::StringToHGlobalUni($fullPath)
+        try {
+            [Win32.NativeShell]::SHChangeNotify(0x00002000,[uint32]0x0005,$pathPointer,[IntPtr]::Zero)
+        } finally {
+            [System.Runtime.InteropServices.Marshal]::FreeHGlobal($pathPointer)
+        }
+        Write-Log "Explorer item icon refresh requested: $fullPath" 'DEBUG' $true
+        return $true
+    } catch {
+        Write-Log "Explorer item icon refresh failed for '$Path': $($_.Exception.Message)" 'WARN' $true
+        return $false
+    }
+}
+
 function Restart-Explorer {
     <#
         The only fully reliable way to force Windows to drop cached
