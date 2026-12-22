@@ -79,6 +79,7 @@ function Get-GisInternetShortcutEncodingInfo {
 function Get-InternetShortcutInfo {
     param([Parameter(Mandatory)][string]$Path)
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw "Internet shortcut not found: $Path" }
+
     $bytes = [System.IO.File]::ReadAllBytes($Path)
     $encodingInfo = Get-GisInternetShortcutEncodingInfo -Bytes $bytes
     try {
@@ -86,9 +87,38 @@ function Get-InternetShortcutInfo {
     } catch {
         throw "The Internet Shortcut uses an invalid or unsupported text encoding: $Path. $($_.Exception.Message)"
     }
-    $url = ''; $iconFile = ''; $iconIndex = 0; $inSection = $false
+
+    $url = ''
+    $iconFile = ''
+    $iconIndex = 0
+    $inSection = $false
     foreach ($line in [regex]::Split($body,'\r\n|\n|\r')) {
-        if ($line -match '^\s*\[(?<section>[^\]]+)\]\s*
+        if ($line -match '^\s*\[(?<section>[^\]]+)\]\s*$') {
+            $inSection = ([string]$matches['section'] -ieq 'InternetShortcut')
+            continue
+        }
+        if (-not $inSection) { continue }
+        if ($line -match '^\s*URL\s*=\s*(.*?)\s*$') {
+            $url = [string]$matches[1]
+        } elseif ($line -match '^\s*IconFile\s*=\s*(.*?)\s*$') {
+            $iconFile = [Environment]::ExpandEnvironmentVariables(([string]$matches[1]).Trim().Trim('"'))
+        } elseif ($line -match '^\s*IconIndex\s*=\s*(-?\d+)\s*$') {
+            $iconIndex = [int]$matches[1]
+        }
+    }
+
+    if ([string]::IsNullOrWhiteSpace($url)) {
+        throw "The file has no URL entry in its [InternetShortcut] section: $Path"
+    }
+    [PSCustomObject]@{
+        Path = [System.IO.Path]::GetFullPath($Path)
+        Name = [System.IO.Path]::GetFileNameWithoutExtension($Path)
+        Url = $url.Trim()
+        IconFile = $iconFile
+        IconIndex = $iconIndex
+        Scheme = $(if ($url -match '^(?<scheme>[A-Za-z][A-Za-z0-9+.-]*):') { ([string]$matches['scheme']).ToLowerInvariant() } else { '' })
+    }
+}
 
 function Set-InternetShortcutIconFile {
     param([Parameter(Mandatory)][string]$Path,[Parameter(Mandatory)][string]$IcoPath)
