@@ -68,7 +68,7 @@ function Get-GisInternetShortcutEncodingInfo {
         $ansiEncoding = [System.Text.Encoding]::GetEncoding(
             $ansiCodePage,
             [System.Text.EncoderFallback]::ExceptionFallback,
-            [System.Text.DecoderFallback]::ExceptionFallback
+            [System.Text.DecoderFallback]::ReplacementFallback
         )
         return [PSCustomObject]@{ Encoding = $ansiEncoding; Bom = [byte[]]@(); Offset = 0 }
     } catch {
